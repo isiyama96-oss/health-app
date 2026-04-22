@@ -238,23 +238,59 @@
 
   <!-- API tab -->
   <div id="stab-api">
-    <div class="section-label">Claude API</div>
+    <div class="section-label">AIサービス</div>
     <div class="card">
       <div class="field">
-        <div class="field-label">APIキー</div>
-        <input type="password" id="inp-apikey" placeholder="sk-ant-..." oninput="saveSetting('apiKey',this.value)">
-      </div>
-    </div>
-    <div class="section-label">モデル</div>
-    <div class="card">
-      <div class="field">
-        <select id="inp-model" onchange="saveSetting('model',this.value)">
-          <option value="claude-sonnet-4-6">Claude Sonnet 4.6（推奨・バランス型）</option>
-          <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5（高速・低コスト）</option>
-          <option value="claude-opus-4-7">Claude Opus 4.7（最高性能）</option>
+        <div class="field-label">使用するAI</div>
+        <select id="inp-provider" onchange="onProviderChange(this.value)">
+          <option value="gemini">Google Gemini（無料枠あり・おすすめ）</option>
+          <option value="claude">Claude / Anthropic（有料）</option>
         </select>
       </div>
     </div>
+
+    <!-- Gemini -->
+    <div id="gemini-settings">
+      <div class="section-label">Google Gemini APIキー</div>
+      <div class="card">
+        <div class="field">
+          <div class="field-label">APIキー（<a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--primary)">aistudio.google.com</a> で無料取得）</div>
+          <input type="password" id="inp-gemini-key" placeholder="AIza..." oninput="saveSetting('geminiKey',this.value)">
+        </div>
+      </div>
+      <div class="section-label">モデル</div>
+      <div class="card">
+        <div class="field">
+          <select id="inp-gemini-model" onchange="saveSetting('geminiModel',this.value)">
+            <option value="gemini-2.0-flash">Gemini 2.0 Flash（無料・高速・推奨）</option>
+            <option value="gemini-1.5-flash">Gemini 1.5 Flash（無料・安定）</option>
+            <option value="gemini-1.5-pro">Gemini 1.5 Pro（高性能・有料）</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Claude -->
+    <div id="claude-settings" style="display:none">
+      <div class="section-label">Anthropic APIキー</div>
+      <div class="card">
+        <div class="field">
+          <div class="field-label">APIキー</div>
+          <input type="password" id="inp-apikey" placeholder="sk-ant-..." oninput="saveSetting('apiKey',this.value)">
+        </div>
+      </div>
+      <div class="section-label">モデル</div>
+      <div class="card">
+        <div class="field">
+          <select id="inp-model" onchange="saveSetting('model',this.value)">
+            <option value="claude-sonnet-4-6">Claude Sonnet 4.6（推奨・バランス型）</option>
+            <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5（高速・低コスト）</option>
+            <option value="claude-opus-4-7">Claude Opus 4.7（最高性能）</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
     <p class="hint">APIキーはこのデバイスのブラウザ内にのみ保存されます。外部サーバーには保存されません。</p>
   </div>
 
@@ -414,9 +450,10 @@ function goBack() { showScreen(prevScreen==='advice'?'form':prevScreen); }
 function renderForm() {
   const fields = getFields().filter(f=>f.visible);
   const saved  = getLastForm();
-  const apiKey = getSetting('apiKey');
+  const provider = getSetting('provider','gemini');
+  const hasKey = provider==='gemini' ? !!getSetting('geminiKey') : !!getSetting('apiKey');
 
-  document.getElementById('api-warn').style.display = apiKey ? 'none' : 'block';
+  document.getElementById('api-warn').style.display = hasKey ? 'none' : 'block';
 
   const today = new Date().toLocaleDateString('sv'); // YYYY-MM-DD
 
@@ -478,10 +515,11 @@ function collectForm() {
 }
 
 // =====================================================
-// SUBMIT → CLAUDE API
+// SUBMIT
 // =====================================================
 async function submitForm() {
-  const apiKey = getSetting('apiKey');
+  const provider = getSetting('provider','gemini');
+  const apiKey = provider==='gemini' ? getSetting('geminiKey') : getSetting('apiKey');
   if (!apiKey) {
     alert('APIキーが設定されていません。\n設定 → API設定 からキーを入力してください。');
     showScreen('settings');
@@ -490,19 +528,21 @@ async function submitForm() {
 
   const data = collectForm();
   setLastForm(data);
-
   currentAdvice = null;
   adviceSaved = false;
 
   showScreen('advice');
+  const aiName = provider==='gemini' ? 'Gemini' : 'Claude';
   document.getElementById('advice-content').innerHTML = `
     <div class="loading">
       <div class="spinner"></div>
-      <p style="color:var(--text-sub);font-size:14px">Claudeが分析しています...</p>
+      <p style="color:var(--text-sub);font-size:14px">${aiName}が分析しています...</p>
     </div>`;
 
   try {
-    const text = await callClaude(data, apiKey);
+    const text = provider==='gemini'
+      ? await callGemini(data, apiKey)
+      : await callClaude(data, apiKey);
     currentAdvice = { date: data.date, formData: data, advice: text, ts: Date.now() };
     adviceSaved = false;
     document.getElementById('advice-content').innerHTML =
@@ -581,6 +621,58 @@ async function callClaude(data, apiKey) {
   return json.content[0].text;
 }
 
+async function callGemini(data, apiKey) {
+  const model = getSetting('geminiModel','gemini-2.0-flash');
+  const settings = store.get('settings') || {};
+  const p = settings.profile || {};
+
+  let sys = `あなたは健康管理の専門アドバイザーです。ユーザーの日々の健康データをもとに、温かく前向きなトーンで具体的なアドバイスをください。
+
+回答は以下の構成でお願いします：
+【昨日の総評】良かった点も含めた食事・運動の評価
+【改善ポイント】具体的で実践しやすい提案
+【今日のアクション】今日できる具体的なアドバイス`;
+
+  const hasProfile = p.age||p.height||p.weight||p.sex||p.check||p.goals;
+  if (hasProfile) {
+    sys += '\n\n【ユーザー情報】';
+    if (p.age)    sys += `\n・年齢: ${p.age}歳`;
+    if (p.sex)    sys += `\n・性別: ${p.sex}`;
+    if (p.height) sys += `\n・身長: ${p.height}cm`;
+    if (p.weight) sys += `\n・体重: ${p.weight}kg`;
+    if (p.check)  sys += `\n・健康診断結果: ${p.check}`;
+    if (p.goals)  sys += `\n・健康目標: ${p.goals}`;
+  }
+
+  let msg = `【入力日】${data.date||'未入力'}`;
+  const yFields = ['fitness','lunch','snack','dinner','note_yest'];
+  const yLabels = { fitness:'フィットネススコア', lunch:'昼食', snack:'間食', dinner:'夕食', note_yest:'備考' };
+  const yData = yFields.filter(k=>data[k]);
+  if (yData.length) { msg += '\n\n【昨日の記録】'; yData.forEach(k => msg += `\n・${yLabels[k]}: ${data[k]}`); }
+  const tFields = ['training','breakfast','note_today'];
+  const tLabels = { training:'今朝のトレーニング', breakfast:'朝食', note_today:'備考' };
+  const tData = tFields.filter(k=>data[k]);
+  if (tData.length) { msg += '\n\n【今日の記録】'; tData.forEach(k => msg += `\n・${tLabels[k]}: ${data[k]}`); }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: sys }] },
+      contents: [{ role: 'user', parts: [{ text: msg }] }],
+      generationConfig: { maxOutputTokens: 1024 }
+    })
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(()=>({}));
+    throw new Error(err.error?.message || `HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  return json.candidates[0].content.parts[0].text;
+}
+
 function renderAdviceText(text) {
   return text
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
@@ -640,6 +732,12 @@ function openHistory(i) {
 // =====================================================
 // SETTINGS
 // =====================================================
+function onProviderChange(val) {
+  saveSetting('provider', val);
+  document.getElementById('gemini-settings').style.display = val==='gemini' ? 'block' : 'none';
+  document.getElementById('claude-settings').style.display  = val==='claude' ? 'block' : 'none';
+}
+
 function switchTab(name, btn) {
   document.querySelectorAll('.seg-btn').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
@@ -703,6 +801,11 @@ function toggleField(i, val) {
 // =====================================================
 (function init() {
   const s = store.get('settings')||{};
+  const provider = s.provider || 'gemini';
+  document.getElementById('inp-provider').value = provider;
+  onProviderChange(provider);
+  if (s.geminiKey)   document.getElementById('inp-gemini-key').value   = s.geminiKey;
+  if (s.geminiModel) document.getElementById('inp-gemini-model').value = s.geminiModel;
   if (s.apiKey)  document.getElementById('inp-apikey').value = s.apiKey;
   if (s.model)   document.getElementById('inp-model').value  = s.model;
   if (s.profile) {
